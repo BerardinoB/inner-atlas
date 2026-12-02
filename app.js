@@ -426,10 +426,13 @@
       const labels = done.labels || [];
       if (concepts.length) {
         meta.append(el("span", { className: "label", textContent: T("drawnFrom") }));
+        const seen = new Set();
         concepts.forEach((name, i) => {
           const node = state.nodeByName.get(name.toLowerCase());
           // the server's label is in the language the question was sent in; the map's label is the page's
           const label = (node && node.label) || labels[i] || name;
+          if (seen.has(label.toLowerCase())) return;  // two concepts can share one translation
+          seen.add(label.toLowerCase());
           const chip = el("button", { type: "button", className: "chip" }, [
             el("i", { style: `background:${node ? COLORS[node.g % COLORS.length] : "#6e6878"}` }), label]);
           chip.addEventListener("click", () => ask(T("tellMore")(label)));

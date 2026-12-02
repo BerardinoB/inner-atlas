@@ -6,14 +6,8 @@
   const API = (window.ATLAS_CONFIG && window.ATLAS_CONFIG.API_URL || "").replace(/\/$/, "");
   const COLORS = ["#b9532f", "#3f607e", "#7a4a6b", "#c98e2b", "#5f7f63", "#8c5a3c",
                   "#4f7a83", "#a0475e", "#6b6f2e", "#55507a", "#9a6b1f", "#3d6b56"];
-  const PROMPTS = [
-    "Why does rejection hurt so much?",
-    "What actually makes someone attractive over time?",
-    "Why do people stay in relationships that make them unhappy?",
-    "Is happiness something you can chase?",
-    "What is hypergamy?",
-    "Perché abbiamo così paura del giudizio degli altri?",
-  ];
+  const I18N = window.ATLAS_I18N;
+  const LANGS = ["en", "it"];
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, kids = []) => {
@@ -22,7 +16,57 @@
     return node;
   };
 
-  const state = { atlas: null, conv: null, busy: false, online: null, nodeByName: new Map() };
+  const state = { atlas: null, it: null, conv: null, busy: false, online: null, status: ["", "checking"],
+                  nodeByName: new Map(), lang: pickLang() };
+  const T = (key) => I18N[state.lang][key];
+
+  /* ------------------------------------------------------------ language */
+  function pickLang() {
+    const asked = new URLSearchParams(location.search).get("lang");
+    if (LANGS.includes(asked)) return asked;
+    return (navigator.language || "").toLowerCase().startsWith("it") ? "it" : "en";
+  }
+
+  function applyLang(lang) {
+    state.lang = lang;
+    document.documentElement.lang = lang;
+    document.title = T("docTitle");
+    document.querySelectorAll("[data-i18n]").forEach((n) => { n.textContent = T(n.dataset.i18n); });
+    document.querySelectorAll("[data-i18n-html]").forEach((n) => { n.innerHTML = T(n.dataset.i18nHtml); });
+    document.querySelectorAll("[data-i18n-aria]").forEach((n) => n.setAttribute("aria-label", T(n.dataset.i18nAria)));
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((n) => { n.placeholder = T(n.dataset.i18nPlaceholder); });
+    document.querySelectorAll(".lang button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    const url = new URL(location.href);
+    url.searchParams.set("lang", lang);
+    history.replaceState(null, "", url);
+    const fmt = lang === "it" ? "it-IT" : "en-US";
+    document.querySelectorAll("[data-count]").forEach((dd) => {
+      const v = state.atlas && state.atlas.counts[dd.dataset.count];
+      if (v != null) dd.textContent = Number(v).toLocaleString(fmt);
+    });
+    setStatus(...state.status);
+    renderPrompts();
+    if (state.atlas) {
+      labelNodes();
+      renderLegend(state.atlas);
+      renderTerritories(state.atlas);
+      renderConceptButtons(state.atlas);
+      MapView.draw();
+    }
+  }
+
+  // Italian names and descriptions come from data/atlas.it.json; English is the original.
+  function topicText(t) {
+    const it = state.lang === "it" && state.it && state.it.topics[t.id];
+    return it ? it : { name: t.name, summary: t.summary };
+  }
+  function labelNodes() {
+    for (const n of state.atlas.nodes) {
+      const it = state.lang === "it" && state.it && state.it.nodes[n.name];
+      n.label = it && it.name ? it.name : n.name;
+      n.aboutText = it && it.about ? it.about : n.about;
+    }
+  }
 
   /* ------------------------------------------------------------ contour lines in the hero */
   function drawContours() {
@@ -51,49 +95,52 @@
 
   /* ------------------------------------------------------------ data */
   async function loadAtlas() {
-    const res = await fetch("data/atlas.json", { cache: "no-cache" });
+    const [res, resIt] = await Promise.all([
+      fetch("data/atlas.json", { cache: "no-cache" }),
+      fetch("data/atlas.it.json", { cache: "no-cache" }).catch(() => null),
+    ]);
     const atlas = await res.json();
+    state.it = resIt && resIt.ok ? await resIt.json().catch(() => null) : null;
     state.atlas = atlas;
-    for (const [key, value] of Object.entries(atlas.counts || {})) {
-      const dd = document.querySelector(`[data-count="${key}"]`);
-      if (dd) dd.textContent = Number(value).toLocaleString("en-US");
-    }
     atlas.nodes.forEach((n, i) => { n.i = i; n.phase = (i * 2.399) % (Math.PI * 2); state.nodeByName.set(n.name.toLowerCase(), n); });
-    renderLegend(atlas);
-    renderTerritories(atlas);
-    renderConceptButtons(atlas);
+    applyLang(state.lang);
     MapView.init(atlas);
   }
 
   function renderLegend(atlas) {
     const legend = $("legend");
+    legend.replaceChildren();
     const used = new Set(atlas.nodes.map((n) => n.g));
     atlas.topics.forEach((t, g) => {
       if (!used.has(g)) return;
-      legend.append(el("li", {}, [el("i", { style: `background:${COLORS[g % COLORS.length]}` }), t.name]));
+      legend.append(el("li", {}, [el("i", { style: `background:${COLORS[g % COLORS.length]}` }), topicText(t).name]));
     });
   }
 
   function renderTerritories(atlas) {
     const grid = $("terr-grid");
+    grid.replaceChildren();
     atlas.topics.forEach((t, g) => {
+      const text = topicText(t);
       const btn = el("button", { type: "button" }, [
         el("span", { className: "n", textContent: String(g + 1).padStart(2, "0") }),
-        el("h3", { textContent: t.name }),
-        el("p", { textContent: t.summary }),
-        el("span", { className: "go", textContent: "Start here →" }),
+        el("h3", { textContent: text.name }),
+        el("p", { textContent: text.summary }),
+        el("span", { className: "go", textContent: T("terrGo") }),
       ]);
       btn.style.setProperty("--c", COLORS[g % COLORS.length]);
-      btn.addEventListener("click", () => askFromElsewhere(`Tell me about ${t.name.toLowerCase()}.`));
+      btn.addEventListener("click", () => askFromElsewhere(T("tellMe")(text.name.toLowerCase())));
       grid.append(el("li", {}, btn));
     });
   }
 
   function renderConceptButtons(atlas) {
     const list = $("concept-buttons");
-    [...atlas.nodes].sort((a, b) => a.name.localeCompare(b.name)).forEach((n) => {
-      const b = el("button", { type: "button", textContent: n.name });
-      b.addEventListener("click", () => askFromElsewhere(`Tell me about ${n.name}.`));
+    list.replaceChildren();
+    const coll = state.lang === "it" ? "it" : "en";
+    [...atlas.nodes].sort((a, b) => a.label.localeCompare(b.label, coll)).forEach((n) => {
+      const b = el("button", { type: "button", textContent: n.label });
+      b.addEventListener("click", () => askFromElsewhere(T("tellMe")(n.label)));
       list.append(el("li", {}, b));
     });
   }
@@ -122,7 +169,7 @@
       this.canvas.addEventListener("pointerleave", () => { this.hover = null; this.tip.hidden = true; this.draw(); });
       this.canvas.addEventListener("click", (e) => {
         const n = this.pick(e);
-        if (n) askFromElsewhere(`Tell me about ${n.name}.`, false);
+        if (n) askFromElsewhere(T("tellMe")(n.label || n.name), false);
       });
       this.loop();
     },
@@ -159,7 +206,8 @@
       if (n !== this.hover) {
         this.hover = n;
         if (n) {
-          this.tip.replaceChildren(el("strong", { textContent: n.name }), el("span", { textContent: n.about || "" }));
+          this.tip.replaceChildren(el("strong", { textContent: n.label || n.name }),
+                                   el("span", { textContent: n.aboutText || n.about || "" }));
           this.tip.hidden = false;
         } else {
           this.tip.hidden = true;
@@ -247,9 +295,10 @@
         ctx.globalAlpha = big ? 1 : 0.82;
         ctx.lineWidth = 4; ctx.strokeStyle = "rgba(251,248,242,.92)"; ctx.lineJoin = "round";
         const ty = y + this.radius(n) + 4;
-        ctx.strokeText(n.name, x, ty);
+        const label = n.label || n.name;
+        ctx.strokeText(label, x, ty);
         ctx.fillStyle = "#22202b";
-        ctx.fillText(n.name, x, ty);
+        ctx.fillText(label, x, ty);
       });
       ctx.globalAlpha = 1;
     },
@@ -258,15 +307,16 @@
   /* ------------------------------------------------------------ conversation */
   const thread = $("thread"), form = $("ask-form"), input = $("question"), send = $("send");
 
-  function setStatus(kind, text) {
+  function setStatus(kind, key) {  // key into the language strings, so a language switch re-renders it
+    state.status = [kind, key];
     const s = $("status");
     s.classList.remove("online", "offline");
     if (kind) s.classList.add(kind);
-    $("status-text").textContent = text;
+    $("status-text").textContent = T(key);
   }
 
   async function checkHealth() {
-    if (!API) { setStatus("offline", "No backend is configured."); state.online = false; return; }
+    if (!API) { setStatus("offline", "noBackend"); state.online = false; return; }
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 7000);
     try {
@@ -277,14 +327,13 @@
     } finally {
       clearTimeout(timer);
     }
-    setStatus(state.online ? "online" : "offline",
-      state.online ? "Online · answers usually start within a second"
-                   : "The atlas is resting: its small home server is offline. Please try again later.");
+    setStatus(state.online ? "online" : "offline", state.online ? "online" : "offline");
   }
 
   function renderPrompts() {
     const ul = $("prompts");
-    for (const p of PROMPTS) {
+    ul.replaceChildren();
+    for (const p of T("prompts")) {
       const b = el("button", { type: "button", textContent: p });
       b.addEventListener("click", () => ask(p));
       ul.append(el("li", {}, b));
@@ -330,7 +379,7 @@
       const res = await fetch(API + "/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, conv: state.conv }),
+        body: JSON.stringify({ question, conv: state.conv, lang: state.lang }),
       });
       if (!res.ok || !res.body) {
         let info = {};
@@ -369,29 +418,26 @@
     answer.classList.remove("writing");
     answer.setAttribute("aria-busy", "false");
     if (failure && !text) {
-      const messages = {
-        offline: "I can't reach the atlas right now. It runs on a small home server that may be resting; please try again later.",
-        busy: "Many people are asking at once. Give it a few seconds and try again.",
-        limit: "That's all the questions for today from this connection. Come back tomorrow.",
-        "site-limit": "The atlas has answered all it can for today. Come back tomorrow.",
-        error: "Something went wrong while answering. Please try again.",
-      };
-      answer.replaceChildren(el("p", { className: "notice", textContent: messages[failure] || messages.error }));
+      const keys = { offline: "errOffline", busy: "errBusy", limit: "errLimit", "site-limit": "errSite" };
+      answer.replaceChildren(el("p", { className: "notice", textContent: T(keys[failure] || "errOther") }));
       if (failure === "offline") { state.online = false; checkHealth(); }
     } else if (done) {
       const concepts = done.concepts || [];
+      const labels = done.labels || [];
       if (concepts.length) {
-        meta.append(el("span", { className: "label", textContent: "Drawn from" }));
-        for (const name of concepts) {
+        meta.append(el("span", { className: "label", textContent: T("drawnFrom") }));
+        concepts.forEach((name, i) => {
           const node = state.nodeByName.get(name.toLowerCase());
+          // the server's label is in the language the question was sent in; the map's label is the page's
+          const label = (node && node.label) || labels[i] || name;
           const chip = el("button", { type: "button", className: "chip" }, [
-            el("i", { style: `background:${node ? COLORS[node.g % COLORS.length] : "#6e6878"}` }), name]);
-          chip.addEventListener("click", () => ask(`Tell me more about ${name}.`));
+            el("i", { style: `background:${node ? COLORS[node.g % COLORS.length] : "#6e6878"}` }), label]);
+          chip.addEventListener("click", () => ask(T("tellMore")(label)));
           meta.append(chip);
-        }
+        });
         MapView.light(concepts);
       } else if (done.status === "off_scope" || done.status === "not_covered") {
-        meta.append(el("span", { className: "badge", textContent: "Not in the atlas" }));
+        meta.append(el("span", { className: "badge", textContent: T("notCovered") }));
         MapView.light([]);
       }
     }
@@ -422,8 +468,11 @@
   document.querySelectorAll("[data-focus-input]").forEach((a) =>
     a.addEventListener("click", () => setTimeout(() => input.focus({ preventScroll: true }), reduceMotion ? 0 : 450)));
 
+  document.querySelectorAll(".lang button").forEach((b) =>
+    b.addEventListener("click", () => { if (b.dataset.lang !== state.lang) applyLang(b.dataset.lang); }));
+
   drawContours();
-  renderPrompts();
+  applyLang(state.lang);
   checkHealth();
-  loadAtlas().catch(() => setStatus("offline", "The map could not be loaded."));
+  loadAtlas().catch(() => setStatus("offline", "noMap"));
 })();

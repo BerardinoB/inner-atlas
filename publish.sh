@@ -12,7 +12,7 @@ GIT=(git -c http.postBuffer=524288000 -c http.version=HTTP/1.1 -c "credential.he
 
 cd "$SITE"
 [ "$(cat CNAME)" = "berardinobarile.it" ] || { echo "ERROR: $SITE is not the berardinobarile.it checkout"; exit 1; }
-"${GIT[@]}" pull -q --rebase origin main
+"${GIT[@]}" pull -q --rebase --autostash origin main
 mkdir -p inner-atlas
 # --delete only inside inner-atlas/, never the rest of the site
 rsync -a --delete --exclude .git --exclude .tmp --exclude .gitignore --exclude README.md \

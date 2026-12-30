@@ -16,7 +16,7 @@ cd "$SITE"
 mkdir -p inner-atlas
 # --delete only inside inner-atlas/, never the rest of the site
 rsync -a --delete --exclude .git --exclude .tmp --exclude .gitignore --exclude README.md \
-  --exclude publish.sh --exclude redirect "$SRC/" "$SITE/inner-atlas/"
+  --exclude publish.sh --exclude redirect --exclude editor "$SRC/" "$SITE/inner-atlas/"
 git add inner-atlas sitemap.xml
 if git diff --cached --quiet; then echo "OK: nothing to publish"; exit 0; fi
 git commit -q -m "$MSG"

@@ -1,0 +1,36 @@
+/* Inner Atlas local editor. Never published. */
+.ae-editable { outline: 1px dashed transparent; outline-offset: 6px; border-radius: 4px; transition: outline-color .15s; }
+.ae-editable:hover { outline-color: rgba(164, 71, 42, .35); }
+.ae-editable:focus { outline: 2px solid rgba(164, 71, 42, .55); }
+body:has(.ae-bar) { padding-bottom: 90px; }
+.tint { color: var(--terracotta); font-weight: 600; }
+.tint-sage { color: var(--sage); font-weight: 600; }
+.tint-ochre { color: var(--ochre); font-weight: 600; }
+.tint-plum { color: var(--plum); font-weight: 600; }
+.tint-blue { color: var(--blue); font-weight: 600; }
+
+.ae-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 9999;
+  display: flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 6px; max-width: calc(100vw - 24px);
+  padding: 9px 12px; border-radius: 14px; background: #221d18; color: #f3ede2;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .3); font: 500 13px/1 -apple-system, system-ui, sans-serif; }
+.ae-bar button { min-width: 32px; height: 32px; padding: 0 10px; border: 1px solid #4a4038; border-radius: 9px;
+  background: #2e2721; color: #f3ede2; font: inherit; cursor: pointer; }
+.ae-bar button:hover { background: #3b322b; }
+.ae-bar .ae-swatch { min-width: 24px; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid #f3ede2; }
+.ae-bar button.ae-save { background: #5f7f63; border-color: #5f7f63; }
+.ae-bar button.ae-publish { background: #a4472a; border-color: #a4472a; font-weight: 700; }
+@media (max-width: 900px) { .ae-bar { flex-wrap: wrap; white-space: normal; } }
+.ae-bar.ae-busy button { opacity: .45; cursor: wait; }
+.ae-title { margin-right: 4px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 11px; color: #c98e2b; }
+.ae-sep { width: 1px; height: 22px; margin: 0 3px; background: #4a4038; }
+.ae-status { margin-left: 6px; min-width: 110px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; color: #cfc6bb; }
+.ae-status.ae-ok { color: #9fd0a5; }
+.ae-status.ae-warn { color: #e8c07a; }
+.ae-status.ae-err { color: #ff9b85; }
+.ae-status a { color: #9fd0a5; }
+
+.ae-home { max-width: 760px; margin: 60px auto; padding: 0 20px; font: 16px/1.5 -apple-system, system-ui, sans-serif; color: #221d18; background: #f3ede2; }
+.ae-home ul { list-style: none; padding: 0; }
+.ae-home li { padding: 10px 0; border-bottom: 1px solid #d9cfc0; }
+.ae-home li a { color: #a4472a; font-weight: 600; text-decoration: none; }
+.ae-home li span { color: #8a7f72; font-size: 13px; margin-left: 8px; }

@@ -1,0 +1,29 @@
+#!/bin/bash
+# atlas-edit                 start the local Inner Atlas editor and open the article list
+# atlas-edit <article>       open one article, e.g. atlas-edit sex-and-attention
+# atlas-edit stop            stop the editor
+# The editor listens only on 127.0.0.1:8770, so only this Mac can reach it.
+set -euo pipefail
+DIR="$(cd "$(dirname "$(readlink "$0" || echo "$0")")" && pwd)"
+[ -f "$DIR/atlas_editor.py" ] || DIR=/Users/berardinobarile/Documents/Website/inner-atlas/editor
+LOG="$DIR/../.tmp/editor.log"
+URL="http://127.0.0.1:8770/"
+
+running() { curl -s -o /dev/null --max-time 2 "$URL"; }
+
+if [ "${1:-}" = "stop" ]; then
+  pkill -f "$DIR/atlas_editor.py" && echo "OK: editor stopped" || echo "editor was not running"
+  exit 0
+fi
+
+if ! running; then
+  mkdir -p "$(dirname "$LOG")"
+  nohup /usr/bin/python3 "$DIR/atlas_editor.py" >> "$LOG" 2>&1 &
+  for i in $(seq 1 20); do running && break; sleep 0.3; done
+  running || { echo "ERROR: editor did not start, see $LOG"; exit 1; }
+fi
+
+PAGE="${1:-}"
+PAGE="${PAGE%.html}"
+open "$URL${PAGE:+$PAGE.html}"
+echo "OK: editor at $URL${PAGE:+$PAGE.html} (stop it with: atlas-edit stop)"

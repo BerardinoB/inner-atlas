@@ -12,7 +12,8 @@ URL="http://127.0.0.1:8770/"
 running() { curl -s -o /dev/null --max-time 2 "$URL"; }
 
 if [ "${1:-}" = "stop" ]; then
-  pkill -f "$DIR/atlas_editor.py" && echo "OK: editor stopped" || echo "editor was not running"
+  # match however it was started (full or relative path)
+  pkill -f "inner-atlas/editor/atlas_editor.py|[ /]editor/atlas_editor.py" && echo "OK: editor stopped" || echo "editor was not running"
   exit 0
 fi
 

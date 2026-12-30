@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   var TOKEN = (window.ATLAS_EDITOR || {}).token;
+  var VERSION = (window.ATLAS_EDITOR || {}).version;  // the file this page was opened from
   var PAGE = location.pathname.split("/").pop();
   var main = document.querySelector("main#article");
   if (!main || !TOKEN) return;
@@ -214,21 +215,29 @@
 
   function save() {
     status("Saving…");
-    return post("/__editor/save", { page: PAGE, main: cleanMain() }).then(function (j) {
+    return post("/__editor/save", { page: PAGE, main: cleanMain(), version: VERSION }).then(function (j) {
       dirty = false;
+      VERSION = j.version;
       status(j.changed ? "Saved on this Mac (not live yet)" : "Saved, nothing had changed", "ok");
     });
   }
 
   function poll() {
     fetch("/__editor/status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
-      if (!s.done) { status("Publishing: " + s.step + "…"); setTimeout(poll, 3000); return; }
+      if (!s.done) { status(s.step + "…"); setTimeout(poll, 3000); return; }
       busy = false;
       bar.classList.remove("ae-busy");
       if (s.ok) {
+        var extra = s.synced ? " · " + s.synced + " passage(s) translated into the other language" : "";
         statusEl.innerHTML = 'Live: <a target="_blank" rel="noopener" href="' + s.url + "?t=" + Date.now() +
-                             '">open the public page</a>';
+                             '">open the public page</a>' + extra;
         statusEl.className = "ae-status ae-ok";
+        if (s.notes && s.notes.length) alert("Published. Note:\n\n" + s.notes.join("\n"));
+        if (s.synced) {
+          // the file now has the translated text: reload so the next Save starts from it
+          status("Live. " + s.synced + " passage(s) translated. Reloading to show them…", "ok");
+          setTimeout(function () { location.reload(); }, 2500);
+        }
       } else {
         status("Publish failed: " + s.step.replace(/^error: /, ""), "err");
       }

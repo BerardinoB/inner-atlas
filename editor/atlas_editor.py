@@ -41,7 +41,12 @@ COLOR_CSS = """
     .article-shell .tint-blue { color: var(--blue); font-weight: 600; }
 """
 
-publish_state = {"page": None, "step": "idle", "log": [], "done": True, "ok": None, "url": None}
+publish_state = {"page": None, "step": "idle", "log": [], "done": True, "ok": None, "url": None,
+                 "synced": 0, "notes": []}
+
+
+def file_version(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 publish_lock = threading.Lock()
 
 
@@ -76,11 +81,14 @@ def check_main(html):
     return None
 
 
-def save_article(name, main_html):
+def save_article(name, main_html, version=None):
     path = article_path(name)
     problem = check_main(main_html)
     if problem:
         raise ValueError(problem)
+    if version and version != file_version(path):
+        raise ValueError("the article changed on disk since this page was opened (for example the other "
+                         "language was updated on Publish); reload the page, then make your edit again")
     old = path.read_text(encoding="utf-8")
     start = old.index('  <main id="article"')
     end = old.index("</main>", start) + len("</main>")
@@ -117,7 +125,20 @@ def publish(name):
     try:
         path = article_path(name)
         url = PUBLIC + name
-        publish_state.update(page=name, log=[], done=False, ok=None, url=url)
+        publish_state.update(page=name, log=[], done=False, ok=None, url=url, synced=0, notes=[])
+        step("comparing English and Italian with Qwen")
+        sys.path.insert(0, str(EDITOR))
+        import lang_sync
+        base, base_name = lang_sync.starting_copy(path)
+        notes = []
+        page, n = lang_sync.sync(path.read_text(encoding="utf-8"), base, lang_sync.qwen_client(),
+                                 log=lambda line: (notes.append(line), step(line)))
+        if page != path.read_text(encoding="utf-8"):
+            BACKUPS.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            shutil.copy2(path, BACKUPS / ("%s.%s.before-sync.html" % (path.stem, stamp)))
+            path.write_text(page, encoding="utf-8")
+        publish_state.update(synced=n, notes=[x for x in notes if "both languages" in x or "different number" in x])
         step("saving to the inner-atlas repo")
         run(["git", "add", name], ROOT)
         if has_staged(ROOT):
@@ -153,10 +174,10 @@ def publish(name):
         publish_state.update(done=True, ok=False)
 
 
-def inject(html):
+def inject(html, version):
     tag = ('<link rel="stylesheet" href="/__editor/editor.css">\n'
            '<script>window.ATLAS_EDITOR = %s;</script>\n'
-           '<script src="/__editor/editor.js"></script>\n' % json.dumps({"token": TOKEN}))
+           '<script src="/__editor/editor.js"></script>\n' % json.dumps({"token": TOKEN, "version": version}))
     return html.replace("</body>", tag + "</body>", 1)
 
 
@@ -208,7 +229,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(200, publish_state)
         name = path.lstrip("/")
         if name in articles():
-            return self.send(200, inject((ROOT / name).read_text(encoding="utf-8")), "text/html; charset=utf-8")
+            p = ROOT / name
+            return self.send(200, inject(p.read_text(encoding="utf-8"), file_version(p)), "text/html; charset=utf-8")
         if name.startswith((".", "editor/")) or "/." in path:
             return self.send_error(404)
         return super().do_GET()
@@ -227,8 +249,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 raise ValueError("too large")
             data = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/__editor/save":
-                changed = save_article(data.get("page"), data.get("main", ""))
-                return self.send_json(200, {"ok": True, "changed": changed})
+                if not publish_state["done"]:
+                    return self.send_json(409, {"ok": False, "error": "a publish is running; wait for it to finish"})
+                changed = save_article(data.get("page"), data.get("main", ""), data.get("version"))
+                return self.send_json(200, {"ok": True, "changed": changed,
+                                            "version": file_version(article_path(data.get("page")))})
             if self.path == "/__editor/publish":
                 name = data.get("page")
                 article_path(name)

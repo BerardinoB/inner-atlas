@@ -191,24 +191,49 @@ Rules:
 - Keep each subject explicit where two people could be confused. Avoid calques and rare words.
 - Keep the inline tags exactly: <strong>, <em>, <br>, and <span class="tint...">...</span> must
   wrap the words that correspond to the same words in the source. Add no other tags.
-- Match the existing %(dst)s article (given for context) in terms, tone and how it says things.
-  Reuse its wording when a passage is close to one already there.
+- Match the existing %(dst)s article (given for context) in terms and tone.
+- Most passages are EDITS of an existing passage. Then you also get "old_source" (the passage
+  before the edit) and "old_target" (its current translation). Start from old_target and change
+  it so it says exactly what the new source says: every added word, sentence or parenthesis is
+  added, every removed one is removed, every changed word is changed. Keep the rest of
+  old_target as it is. Your answer must differ from old_target unless the edit only fixed
+  spelling or punctuation that the translation does not show.
 - Answer with JSON only: {"passages": [{"id": <id>, "html": "<translated inner html>"}, ...]},
   one item for every id you were given, in the same order."""
 
 
+def word_changes(old, new):
+    """Changed words between two versions, as (removed, added) pairs."""
+    a, b = plain(old).split(), plain(new).split()
+    return [(" ".join(a[i1:i2]), " ".join(b[j1:j2]))
+            for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+            if op != "equal"]
+
+
+def only_spelling(old, new):
+    """True when the edit only fixes spelling or punctuation (no translation needs to change)."""
+    strip = lambda s: re.sub(r"[^\w\s]", "", s.lower())
+    for removed, added in word_changes(old, new):
+        if not removed or not added:
+            return False
+        if difflib.SequenceMatcher(None, strip(removed), strip(added)).ratio() < 0.8:
+            return False
+    return True
+
+
 def translate(items, src_lang, dst_lang, src_article, dst_article, qwen):
-    """items: [(id, inner_html)] -> {id: translated inner_html}."""
+    """items: [{"id", "html", "old_source"?, "old_target"?}] -> {id: translated inner_html}."""
     if not items:
         return {}
     user = json.dumps({
         "translate_from": LANG_NAME[src_lang], "translate_to": LANG_NAME[dst_lang],
         "context_source_article": src_article[:30000],
         "context_existing_target_article": dst_article[:30000],
-        "passages": [{"id": i, "html": h} for i, h in items],
+        "passages": items,
     }, ensure_ascii=False)
-    want = [i for i, _ in items]
-    src_tags = {i: sorted(re.findall(r"</?(?:strong|em|span)", h)) for i, h in items}
+    want = [it["id"] for it in items]
+    by_id = {it["id"]: it for it in items}
+    src_tags = {it["id"]: sorted(re.findall(r"</?(?:strong|em|span)", it["html"])) for it in items}
 
     def validate(obj):
         problems, got = [], {}
@@ -225,6 +250,12 @@ def translate(items, src_lang, dst_lang, src_article, dst_article, qwen):
                 problems.append("passage %s has tags that are not allowed: %s" % (i, stray[:3]))
             if sorted(re.findall(r"</?(?:strong|em|span)", h)) != src_tags[i]:
                 problems.append("passage %s must keep the same <strong>/<em>/<span> tags as its source" % i)
+            it = by_id[i]
+            if it.get("old_target") is not None and norm(h) == norm(it["old_target"]) \
+                    and not only_spelling(it["old_source"], it["html"]):
+                changes = "; ".join("'%s' -> '%s'" % c for c in word_changes(it["old_source"], it["html"])[:6])
+                problems.append("passage %s is unchanged from old_target, but the source was edited (%s): "
+                                "carry those changes into the translation" % (i, changes))
         return ({"passages": got} if got else None), problems
 
     obj, problems = qwen.chat_json(SYSTEM % {"dst": LANG_NAME[dst_lang]}, user, validate=validate,
@@ -278,11 +309,18 @@ def sync(page, base_page, qwen, log=print):
     texts = {l: plain(page[slice(*lang_blocks(page)[l])]) for l in ("en", "it")}
     done = {}
     for src, dst in (("it", "en"), ("en", "it")):
-        items, k = [], 0
-        for e_i, e in enumerate(edits):
-            if e[5] == src:
-                for u_i, u in enumerate(e[4]):
-                    items.append(("%d.%d" % (e_i, u_i), u["inner"].strip()))
+        items = []
+        for e_i, (e_dst, zone, i1, i2, src_units, e_src) in enumerate(edits):
+            if e_src != src:
+                continue
+            old_src, old_dst = B[src][zone][i1:i2], B[dst][zone][i1:i2]
+            for u_i, u in enumerate(src_units):
+                item = {"id": "%d.%d" % (e_i, u_i), "html": u["inner"].strip()}
+                # an edited block, one for one: show what it said before and its current translation
+                if len(old_src) == len(src_units) and old_src[u_i]["tag"] == u["tag"]:
+                    item["old_source"] = old_src[u_i]["inner"].strip()
+                    item["old_target"] = old_dst[u_i]["inner"].strip()
+                items.append(item)
         if items:
             log("asking Qwen to bring %d passage(s) from %s into %s" % (len(items), LANG_NAME[src], LANG_NAME[dst]))
             done.update(translate(items, src, dst, texts[src], texts[dst], qwen))
